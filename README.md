@@ -46,7 +46,7 @@ rm -f ~/.local/state/omarchy/channeled-tv.json
 - `python3` (included with Omarchy) — communicates with `mpv`'s local UNIX IPC socket for bar playback controls and playlist export
 - `omarchy-notification-send` (included with Omarchy) — notifies when a playlist is being built
 
-No `sudo` or `pkexec` is required.
+No elevated privileges are required.
 
 ## Network & Privacy
 
