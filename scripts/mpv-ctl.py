@@ -78,6 +78,8 @@ def observe(sock_path: str, nonce: str) -> int:
                 if not chunk:
                     break
                 buf += chunk
+                if len(buf) > 65536:
+                    buf = buf[-4096:]
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
                     try:

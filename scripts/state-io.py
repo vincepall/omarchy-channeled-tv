@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded, symlink-safe file reader and atomic exclusive-temp writer."""
+"""Bounded, non-blocking, symlink-safe file reader and atomic exclusive-temp writer."""
 
 import os
 import stat
@@ -7,53 +7,78 @@ import sys
 import tempfile
 
 
-def is_safe_regular_file(path: str) -> bool:
+def open_private_dir_fd(dir_path: str) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(dir_path, flags)
     try:
-        st = os.lstat(path)
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode):
+            os.close(fd)
+            return -1
+        if st.st_uid != os.getuid():
+            os.close(fd)
+            return -1
+        if (st.st_mode & 0o077) != 0:
+            os.close(fd)
+            return -1
+        return fd
     except OSError:
-        return False
-    return stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+        os.close(fd)
+        return -1
 
 
 def cmd_read(path: str, max_bytes: int, required_dir: str = "") -> int:
     if max_bytes <= 0 or max_bytes > 2 * 1024 * 1024:
         return 2
 
-    if required_dir:
-        try:
-            real_dir = os.path.realpath(required_dir)
-            dir_st = os.lstat(real_dir)
-            if not stat.S_ISDIR(dir_st.st_mode) or (dir_st.st_mode & 0o077) != 0:
-                return 3
-            if dir_st.st_uid != os.getuid():
-                return 3
-            expected_path = os.path.join(real_dir, os.path.basename(path))
-            if os.path.realpath(path) != expected_path:
-                return 3
-        except OSError:
-            return 3
-
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    open_flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    dir_fd = -1
+    fd = -1
     try:
-        fd = os.open(path, flags)
+        if required_dir:
+            base = os.path.basename(path)
+            if not base or base in (".", "..") or os.path.dirname(path) != required_dir.rstrip("/"):
+                return 3
+            dir_fd = open_private_dir_fd(required_dir)
+            if dir_fd < 0:
+                return 3
+            fd = os.open(base, open_flags, dir_fd=dir_fd)
+        else:
+            fd = os.open(path, open_flags)
     except OSError:
         return 1
+    finally:
+        if dir_fd >= 0:
+            os.close(dir_fd)
 
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return 3
+        if required_dir and st.st_uid != os.getuid():
+            return 3
         if st.st_size > max_bytes:
             return 4
-        with os.fdopen(fd, "rb") as f:
-            data = f.read(max_bytes + 1)
-        if len(data) > max_bytes:
+
+        chunks = []
+        total = 0
+        while total <= max_bytes:
+            chunk = os.read(fd, min(65536, max_bytes - total + 1))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+
+        if total > max_bytes:
             return 4
-        sys.stdout.buffer.write(data)
+
+        sys.stdout.buffer.write(b"".join(chunks))
         sys.stdout.buffer.flush()
         return 0
     except OSError:
         return 1
+    finally:
+        os.close(fd)
 
 
 def cmd_write(target_path: str, max_bytes: int, payload_arg: str = None) -> int:
@@ -66,10 +91,13 @@ def cmd_write(target_path: str, max_bytes: int, payload_arg: str = None) -> int:
 
     try:
         os.makedirs(parent, mode=0o700, exist_ok=True)
-        # Refuse to replace a symlink at the destination path
+        parent_st = os.lstat(parent)
+        if not stat.S_ISDIR(parent_st.st_mode) or stat.S_ISLNK(parent_st.st_mode):
+            return 3
+        # Refuse to replace a symlink, FIFO, directory, or special file
         try:
             st = os.lstat(target_path)
-            if stat.S_ISLNK(st.st_mode):
+            if not stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
                 return 3
         except FileNotFoundError:
             pass

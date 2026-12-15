@@ -445,12 +445,27 @@ BarWidget {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        root.pluginConfig = Model.parseStateFile(text)
-        root.configLoaded = true
+        if (text.length > 0) {
+          root.pluginConfig = Model.parseStateFile(text)
+          root.configLoaded = true
+        }
       }
     }
     onExited: function(exitCode) {
       if (exitCode !== 0 && !root.configLoaded) {
+        root.pluginConfig = Model.defaultState()
+        root.configLoaded = true
+      }
+    }
+  }
+
+  Timer {
+    id: stateReadDeadline
+    interval: 3000
+    running: stateReadProc.running
+    onTriggered: {
+      stateReadProc.running = false
+      if (!root.configLoaded) {
         root.pluginConfig = Model.defaultState()
         root.configLoaded = true
       }
@@ -462,7 +477,9 @@ BarWidget {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        root.playlistItems = Model.parsePlaylistFile(text)
+        if (text.length > 0) {
+          root.playlistItems = Model.parsePlaylistFile(text)
+        }
       }
     }
     onExited: function(exitCode) {
@@ -472,9 +489,29 @@ BarWidget {
     }
   }
 
+  Timer {
+    id: playlistReadDeadline
+    interval: 3000
+    running: playlistReadProc.running
+    onTriggered: playlistReadProc.running = false
+  }
+
   Process { id: saveProc }
+  Timer {
+    id: saveDeadline
+    interval: 5000
+    running: saveProc.running
+    onTriggered: saveProc.running = false
+  }
+
   Process { id: notifyProc }
   Process { id: ctlProc }
+  Timer {
+    id: ctlDeadline
+    interval: 3000
+    running: ctlProc.running
+    onTriggered: ctlProc.running = false
+  }
 
   Process {
     id: depsProc
@@ -486,6 +523,13 @@ BarWidget {
         root.hasYtdlp = text.indexOf("YTDLP=1") !== -1
       }
     }
+  }
+
+  Timer {
+    id: depsDeadline
+    interval: 3000
+    running: depsProc.running
+    onTriggered: depsProc.running = false
   }
 
   Process {
