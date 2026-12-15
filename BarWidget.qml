@@ -33,8 +33,10 @@ BarWidget {
   property bool isPaused: false
   property int playingVideoCount: (previewMode === "playing" || previewMode === "playlist") ? 600 : 0
   property int currentVideoIndex: (previewMode === "playing" || previewMode === "playlist") ? 0 : -1
-  property string ipcSocketPath: ""
-  property string playlistFilePath: ""
+  property string sessionNonce: ""
+  property string sessionDir: ""
+  readonly property string ipcSocketPath: sessionDir !== "" ? (sessionDir + "/mpv.sock") : ""
+  readonly property string playlistFilePath: sessionDir !== "" ? (sessionDir + "/playlist.json") : ""
   property var playlistItems: previewMode === "playlist" ? [
     { index: 0, title: "[Thrasher] Preview Skate Part 1" },
     { index: 1, title: "[Crailtap] Preview Skate Part 2" },
@@ -53,8 +55,11 @@ BarWidget {
   property string channelInputError: ""
 
   readonly property string statePath: Quickshell.env("HOME") + "/.local/state/omarchy/channeled-tv.json"
+  readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
+  readonly property string tmpDir: Quickshell.env("TMPDIR") || "/tmp"
   readonly property string launcherScript: Qt.resolvedUrl("scripts/launch-stream.sh").toString().replace(/^file:\/\//, "")
   readonly property string mpvCtlScript: Qt.resolvedUrl("scripts/mpv-ctl.py").toString().replace(/^file:\/\//, "")
+  readonly property string stateIoScript: Qt.resolvedUrl("scripts/state-io.py").toString().replace(/^file:\/\//, "")
   readonly property var streams: Model.toList(pluginConfig && pluginConfig.streams)
   readonly property var filteredPlaylist: Model.filterPlaylist(playlistItems, playlistQuery)
   readonly property bool streamBusy: fetchingPlaylist || playingStream
@@ -155,18 +160,41 @@ BarWidget {
     ctlProc.running = true
   }
 
+  Component.onCompleted: {
+    if (previewMode === "") {
+      loadStateBounded()
+    }
+  }
+
+  function loadStateBounded() {
+    stateReadProc.running = false
+    stateReadProc.command = [
+      "python3", root.stateIoScript, "read", root.statePath, String(Model.MAX_STATE_BYTES)
+    ]
+    stateReadProc.running = true
+  }
+
+  function loadPlaylistBounded() {
+    if (!root.sessionDir || !root.playlistFilePath) return
+    playlistReadProc.running = false
+    playlistReadProc.command = [
+      "python3", root.stateIoScript, "read", root.playlistFilePath,
+      String(Model.MAX_PLAYLIST_BYTES), root.sessionDir
+    ]
+    playlistReadProc.running = true
+  }
+
   function saveStreams(nextStreams) {
     var payloadObj = {
       schemaVersion: Model.SCHEMA_VERSION,
       streams: nextStreams
     }
     root.pluginConfig = payloadObj
-    var jsonText = JSON.stringify(payloadObj, null, 2)
+    var jsonText = JSON.stringify(payloadObj, null, 2) + "\n"
     saveProc.running = false
     saveProc.command = [
-      "sh", "-c",
-      "mkdir -p -- \"$(dirname -- \"$1\")\" && printf '%s\\n' \"$2\" > \"$1.tmp\" && mv -f -- \"$1.tmp\" \"$1\"",
-      "_", root.statePath, jsonText
+      "python3", root.stateIoScript, "write", root.statePath,
+      String(Model.MAX_STATE_BYTES), jsonText
     ]
     saveProc.running = true
   }
@@ -196,8 +224,8 @@ BarWidget {
     root.activeStreamName = ""
     root.playingVideoCount = 0
     root.currentVideoIndex = -1
-    root.ipcSocketPath = ""
-    root.playlistFilePath = ""
+    root.sessionNonce = ""
+    root.sessionDir = ""
     root.playlistItems = []
     root.playlistQuery = ""
     if (root.playlistOpen) root.playlistOpen = false
@@ -220,7 +248,8 @@ BarWidget {
       return
     }
 
-    var args = Model.buildLauncherArgs(root.launcherScript, stream)
+    var nonce = Model.generateSessionNonce()
+    var args = Model.buildLauncherArgs(root.launcherScript, nonce, stream)
     if (!args) {
       root.errorMessage = strings.t("error.noChannelsToPlay").arg(Model.sanitizeText(stream.name, 48))
       return
@@ -232,6 +261,7 @@ BarWidget {
     }
 
     root.resetPlaybackState()
+    root.sessionNonce = nonce
     root.activeStreamId = stream.id
     root.activeStreamName = Model.sanitizeText(stream.name, 48)
     root.fetchingPlaylist = true
@@ -410,32 +440,35 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
-  FileView {
-    id: stateFile
-    path: root.statePath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      root.pluginConfig = Model.parseStateFile(text())
-      root.configLoaded = true
+  Process {
+    id: stateReadProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.pluginConfig = Model.parseStateFile(text)
+        root.configLoaded = true
+      }
     }
-    onLoadFailed: {
-      root.pluginConfig = Model.defaultState()
-      root.configLoaded = true
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && !root.configLoaded) {
+        root.pluginConfig = Model.defaultState()
+        root.configLoaded = true
+      }
     }
   }
 
-  FileView {
-    id: playlistFile
-    path: root.playlistFilePath
-    watchChanges: false
-    printErrors: false
-    onLoaded: {
-      root.playlistItems = Model.parsePlaylistFile(text())
+  Process {
+    id: playlistReadProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.playlistItems = Model.parsePlaylistFile(text)
+      }
     }
-    onLoadFailed: {
-      root.playlistItems = []
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.playlistItems = []
+      }
     }
   }
 
@@ -460,23 +493,25 @@ BarWidget {
     property bool userStopped: false
     stdout: SplitParser {
       onRead: function(line) {
-        var trimmed = line.trim()
-        if (trimmed.indexOf("STATUS:SOCKET:") === 0) {
-          root.ipcSocketPath = trimmed.slice("STATUS:SOCKET:".length)
-        } else if (trimmed.indexOf("STATUS:PLAYLIST:") === 0) {
-          root.playlistFilePath = trimmed.slice("STATUS:PLAYLIST:".length)
-          playlistFile.reload()
-        } else if (trimmed.indexOf("STATUS:PLAYING:") === 0) {
-          var count = parseInt(trimmed.slice("STATUS:PLAYING:".length), 10)
+        var msg = Model.parseControlLine(line, root.sessionNonce)
+        if (!msg) return
+        if (msg.type === "SESSION_DIR") {
+          // Accept session directory only once per session and only within allowed runtime/tmp roots
+          if (root.sessionDir === "" && Model.isValidSessionDir(msg.value, root.runtimeDir, root.tmpDir)) {
+            root.sessionDir = msg.value
+            root.loadPlaylistBounded()
+          }
+        } else if (msg.type === "PLAYING") {
+          var count = parseInt(msg.value, 10)
           root.fetchingPlaylist = false
           root.playingStream = true
           root.isPaused = false
           root.playingVideoCount = isNaN(count) ? 0 : count
           root.currentVideoIndex = 0
-        } else if (trimmed.indexOf("STATE:PAUSED:") === 0) {
-          root.isPaused = trimmed.slice("STATE:PAUSED:".length) === "1"
-        } else if (trimmed.indexOf("STATE:POS:") === 0) {
-          var pos = parseInt(trimmed.slice("STATE:POS:".length), 10)
+        } else if (msg.type === "PAUSED") {
+          root.isPaused = msg.value === "1"
+        } else if (msg.type === "POS") {
+          var pos = parseInt(msg.value, 10)
           if (!isNaN(pos) && pos >= 0) root.currentVideoIndex = pos
         }
       }

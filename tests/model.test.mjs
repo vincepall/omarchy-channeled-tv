@@ -88,12 +88,15 @@ assert.equal(copy.name, "Skate TV (Copy)")
 assert.equal(copy.channels.length, original.channels.length)
 
 // 7. Launcher args builder (including Qt QVariantList-like array objects)
-const args = context.buildLauncherArgs("/tmp/launch-stream.sh", original)
+const nonce = context.generateSessionNonce()
+assert.match(nonce, /^[A-Za-z0-9]{24}$/)
+const args = context.buildLauncherArgs("/tmp/launch-stream.sh", nonce, original)
 assert.ok(Array.isArray(args))
 assert.equal(args[0], "/tmp/launch-stream.sh")
-assert.equal(args[1], "Skate TV")
-assert.equal(args[2], "600")
-assert.equal(args.length, 4 + original.channels.length)
+assert.equal(args[1], nonce)
+assert.equal(args[2], "Skate TV")
+assert.equal(args[3], "600")
+assert.equal(args.length, 5 + original.channels.length)
 
 const qtLikeStream = {
   id: "skate-tv",
@@ -103,11 +106,25 @@ const qtLikeStream = {
 }
 assert.equal(Array.isArray(qtLikeStream.channels), false)
 assert.equal(context.toList(qtLikeStream.channels).length, 2)
-const qtArgs = context.buildLauncherArgs("/tmp/launch-stream.sh", qtLikeStream)
+const qtArgs = context.buildLauncherArgs("/tmp/launch-stream.sh", nonce, qtLikeStream)
 assert.ok(Array.isArray(qtArgs))
-assert.equal(qtArgs.length, 6)
+assert.equal(qtArgs.length, 7)
 
-// 8. Playlist parsing & filtering
+// 8. Control-stream nonce isolation & session dir validation
+const ctlMsg = context.parseControlLine(`CTL:${nonce}:SESSION_DIR:/run/user/1000/channeled-tv.Ab12Cd`, nonce)
+assert.equal(ctlMsg.type, "SESSION_DIR")
+assert.equal(ctlMsg.value, "/run/user/1000/channeled-tv.Ab12Cd")
+assert.equal(context.parseControlLine("STATUS:SOCKET:/tmp/evil.sock", nonce), null)
+assert.equal(context.parseControlLine(`CTL:wrongnonce123:PLAYING:10`, nonce), null)
+assert.equal(context.parseControlLine(`CTL:${nonce}:EXEC:evil`, nonce), null)
+
+assert.equal(context.isValidSessionDir("/run/user/1000/channeled-tv.Ab12Cd", "/run/user/1000", "/tmp"), true)
+assert.equal(context.isValidSessionDir("/tmp/channeled-tv.XyZ987", "/run/user/1000", "/tmp"), true)
+assert.equal(context.isValidSessionDir("/etc/channeled-tv.Ab12Cd", "/run/user/1000", "/tmp"), false)
+assert.equal(context.isValidSessionDir("/run/user/1000/../tmp/channeled-tv.Ab12Cd", "/run/user/1000", "/tmp"), false)
+assert.equal(context.isValidSessionDir("/run/user/1000/channeled-tv.Ab12Cd/sub", "/run/user/1000", "/tmp"), false)
+
+// 9. Playlist parsing & filtering
 const rawPl = JSON.stringify([
   { index: 0, title: "[Thrasher] <b>Rough Cut</b>\tPart 1" },
   { index: 1, title: "[Jenkem] Street Session" },

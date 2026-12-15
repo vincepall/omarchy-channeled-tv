@@ -275,7 +275,63 @@ function createEmptyStream(defaultName) {
   }
 }
 
-function buildLauncherArgs(scriptPath, stream) {
+function generateSessionNonce() {
+  var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+  var out = ""
+  for (var i = 0; i < 24; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length))
+  }
+  return out
+}
+
+function isValidSessionDir(dirPath, runtimeDir, tmpDir) {
+  if (typeof dirPath !== "string" || dirPath.length === 0 || dirPath.length > 256) return false
+  if (/[\u0000-\u001F\u007F]/.test(dirPath)) return false
+  if (dirPath.indexOf("..") !== -1 || dirPath.indexOf("//") !== -1) return false
+
+  var allowedBases = []
+  var candidates = [runtimeDir, tmpDir, "/tmp"]
+  for (var i = 0; i < candidates.length; i++) {
+    var b = typeof candidates[i] === "string" ? candidates[i].replace(/\/+$/, "") : ""
+    if (b.length > 0 && b.charAt(0) === "/" && allowedBases.indexOf(b) === -1) {
+      allowedBases.push(b)
+    }
+  }
+
+  for (var j = 0; j < allowedBases.length; j++) {
+    var prefix = allowedBases[j] + "/"
+    if (dirPath.indexOf(prefix) === 0) {
+      var leaf = dirPath.slice(prefix.length)
+      if (/^channeled-tv\.[A-Za-z0-9]{6}$/.test(leaf)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function parseControlLine(line, expectedNonce) {
+  if (typeof line !== "string" || typeof expectedNonce !== "string" || expectedNonce.length < 8) {
+    return null
+  }
+  var prefix = "CTL:" + expectedNonce + ":"
+  var trimmed = line.replace(/\r$/, "")
+  if (trimmed.indexOf(prefix) !== 0) return null
+  var rest = trimmed.slice(prefix.length)
+  var sep = rest.indexOf(":")
+  if (sep <= 0) return null
+  var type = rest.slice(0, sep)
+  var value = rest.slice(sep + 1)
+  if (type === "SESSION_DIR" || type === "PLAYING" || type === "PAUSED" || type === "POS") {
+    return { type: type, value: value }
+  }
+  return null
+}
+
+function buildLauncherArgs(scriptPath, sessionNonce, stream) {
+  if (typeof sessionNonce !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(sessionNonce)) {
+    return null
+  }
   var srcChannels = stream ? toList(stream.channels) : []
   if (!stream || srcChannels.length === 0) {
     return null
@@ -283,7 +339,7 @@ function buildLauncherArgs(scriptPath, stream) {
   var cleanName = sanitizeText(stream.name, MAX_NAME_LEN) || "Channeled TV"
   var maxVideos = clampVideos(stream.maxVideos)
   var perCh = perChannelLimit(maxVideos, srcChannels.length)
-  var args = [scriptPath, cleanName, String(maxVideos), String(perCh)]
+  var args = [scriptPath, sessionNonce, cleanName, String(maxVideos), String(perCh)]
   var validCount = 0
   for (var i = 0; i < srcChannels.length && validCount < MAX_CHANNELS; i++) {
     var ch = sanitizeChannel(srcChannels[i])
