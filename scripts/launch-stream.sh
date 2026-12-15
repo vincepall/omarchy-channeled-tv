@@ -32,7 +32,7 @@ fi
 STREAM_NAME="${STREAM_NAME//[$'\r\n\t']/ }"
 STREAM_NAME="${STREAM_NAME:0:48}"
 
-TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/channeled-tv.XXXXXX")
+TMP_DIR=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/channeled-tv.XXXXXX")
 chmod 700 "$TMP_DIR"
 PLAYLIST_FILE="$TMP_DIR/playlist.m3u"
 PLAYLIST_JSON="$TMP_DIR/playlist.json"

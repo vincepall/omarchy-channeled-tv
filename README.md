@@ -41,10 +41,12 @@ rm -f ~/.local/state/omarchy/channeled-tv.json
 
 ## External Dependencies
 
-- `mpv` — plays the shuffled video stream in a dedicated window (`sudo pacman -S mpv`)
-- `yt-dlp` — fetches public video links from your configured YouTube channels (`sudo pacman -S yt-dlp`)
+- `mpv` — plays the shuffled video stream in a dedicated window (available in the Arch repositories)
+- `yt-dlp` — fetches public video links from your configured YouTube channels (available in the Arch repositories)
 - `python3` (included with Omarchy) — communicates with `mpv`'s local UNIX IPC socket for bar playback controls and playlist export
 - `omarchy-notification-send` (included with Omarchy) — notifies when a playlist is being built
+
+No `sudo` or `pkexec` is required.
 
 ## Network & Privacy
 
