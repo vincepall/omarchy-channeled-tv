@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "vince.channeled-tv",
+  "name": "Channeled TV",
+  "version": "1.0.0",
+  "author": "vince",
+  "description": "Turn custom lists of YouTube channels into 24/7 shuffled TV streams in mpv, with multiple streams, per-stream channel editors, and live bar playback controls",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Channeled TV",
+    "description": "Turn custom lists of YouTube channels into 24/7 shuffled TV streams in mpv, with multiple streams, per-stream channel editors, and live bar playback controls",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
