@@ -21,6 +21,7 @@ Once a stream starts playing in `mpv`, compact playback controls appear right ne
 - **Multiple TV Streams:** Switch between as many custom streams as you like from the bar popup.
 - **Per-Stream Settings (`󰒓`):** Customize each stream's name, playlist video limit (`10`–`2000`, default `600`), and YouTube sources (accepts `@handle`, channel URLs, or playlist URLs).
 - **Spin Off Streams (`󰆏`):** Duplicate any existing stream into a new one to tweak its channel list, or create a fresh stream with **+ New Stream**.
+- **Export & Import (`󰈇` / `󰋺`):** Select streams with checkboxes (all selected by default) and save them as a `.json` file anywhere via the native Files dialog, or import a `.json` export from any folder with interactive conflict resolution (keep both, merge channels, replace, or skip).
 - **Full-Window `mpv` Playback:** Fetches video links in parallel with `yt-dlp`, deduplicates and shuffles them into a looping `.m3u` playlist, and opens a full `mpv` player window.
 - **In-Bar Controls & Searchable Playlist:** Control `mpv` directly from the bar (Previous, Play/Pause, Next) or open the **Playlist drawer (`󰍜`)** to filter videos and jump straight to any video in the queue.
 - **Native Theme & Live Translations:** Matches your Omarchy theme automatically and supports live language switching (`en` and `nl` included).
@@ -43,8 +44,8 @@ rm -f ~/.local/state/omarchy/channeled-tv.json
 
 - `mpv` — plays the shuffled video stream in a dedicated window (available in the Arch repositories)
 - `yt-dlp` — fetches public video links from your configured YouTube channels (available in the Arch repositories)
-- `python3` (included with Omarchy) — communicates with `mpv`'s local UNIX IPC socket for bar playback controls and playlist export
-- `omarchy-notification-send` (included with Omarchy) — notifies when a playlist is being built
+- `python3` (included with Omarchy) — communicates with `mpv`'s local UNIX IPC socket for bar playback controls, handles bounded state/export file I/O, and opens the native `xdg-desktop-portal` file chooser (with `zenity` fallback)
+- `omarchy-notification-send` (included with Omarchy) — notifies when a playlist is being built or streams are exported/imported
 
 No elevated privileges are required.
 

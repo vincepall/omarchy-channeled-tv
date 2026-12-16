@@ -57,5 +57,49 @@
   "controls.pauseTooltip": "Pauzeren",
   "playlist.title": "Playlist",
   "playlist.position": "Video %1 van %2",
-  "playlist.searchPlaceholder": "Filter video's of kanalen..."
+  "playlist.searchPlaceholder": "Filter video's of kanalen...",
+  "status.dismissTooltip": "Sluiten",
+  "export.buttonTooltip": "Streams exporteren naar een JSON-bestand",
+  "export.title": "Streams exporteren",
+  "export.dialogTitle": "Channeled TV-streams exporteren",
+  "export.selectAll": "Alles",
+  "export.selectNone": "Geen",
+  "export.hint": "Kies streams om te exporteren en kies waar je het JSON-bestand wilt opslaan.",
+  "export.action": {
+    "one": "%1 stream exporteren",
+    "other": "%1 streams exporteren"
+  },
+  "export.noneSelected": "Selecteer minimaal één stream",
+  "export.success": {
+    "one": "%1 stream geëxporteerd naar %2",
+    "other": "%1 streams geëxporteerd naar %2"
+  },
+  "export.failed": "Kon het exportbestand niet opslaan.",
+  "export.pickerFailed": "Kon de bestandsselectie niet openen.",
+  "import.buttonTooltip": "Streams importeren uit een JSON-bestand",
+  "import.dialogTitle": "Channeled TV-streams importeren",
+  "import.conflictTitle": "Stream bestaat al",
+  "import.pickerFailed": "Kon de bestandsselectie niet openen.",
+  "import.conflictMessage": {
+    "one": "\"%1\" bestaat al. Hoe wil je deze importeren?",
+    "other": "Deze streams bestaan al: %1. Hoe wil je ze importeren?"
+  },
+  "import.resolveCopy": "Beide behouden (als kopie)",
+  "import.resolveMerge": "Kanalen samenvoegen",
+  "import.resolveReplace": "Bestaande vervangen",
+  "import.resolveSkip": "Bestaande overslaan",
+  "import.errorReadFile": "Kon het gekozen bestand niet lezen.",
+  "import.errorTooLarge": "Dit bestand is te groot om te importeren.",
+  "import.errorNoStreams": "Geen geldige Channeled TV-streams gevonden in dit bestand.",
+  "import.errorInvalid": "Dit bestand is geen geldige JSON.",
+  "import.nothingChanged": "Geen nieuwe streams geïmporteerd.",
+  "import.successAdded": {
+    "one": "%1 stream geïmporteerd",
+    "other": "%1 streams geïmporteerd"
+  },
+  "import.successUpdated": {
+    "one": "%1 stream bijgewerkt",
+    "other": "%1 streams bijgewerkt"
+  },
+  "import.successAddedAndUpdated": "%1 nieuw geïmporteerd en %2 bijgewerkt"
 }

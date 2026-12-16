@@ -136,4 +136,84 @@ assert.equal(parsedPl[0].title, "[Thrasher] <b>Rough Cut</b> Part 1")
 assert.equal(context.filterPlaylist(parsedPl, "jenkem").length, 1)
 assert.equal(context.filterPlaylist(parsedPl, "").length, 2)
 
+// 10. Export payload & filename generation
+const skateStream = context.defaultSkateStream()
+const surfStream = {
+  id: "surf-tv",
+  name: "Surf TV",
+  maxVideos: 300,
+  channels: [{ name: "WSL", url: "https://www.youtube.com/@wsl/videos" }]
+}
+const exportedOne = context.buildExportPayload([skateStream, surfStream], ["surf-tv"], "2026-12-16T12:00:00.000Z")
+assert.equal(exportedOne.type, "channeled-tv-export")
+assert.equal(exportedOne.streams.length, 1)
+assert.equal(exportedOne.streams[0].name, "Surf TV")
+assert.equal(exportedOne.streams[0].id, undefined)
+assert.equal(context.buildExportFilename([surfStream]), "channeled-tv-surf-tv.json")
+assert.equal(context.buildExportFilename([skateStream, surfStream], new Date(2026, 11, 16)), "channeled-tv-streams-2026-12-16.json")
+
+// 11. Import parsing & validation (rejects non-stream JSON and malicious URLs)
+assert.equal(context.parseImportPayload("").error, "empty")
+assert.equal(context.parseImportPayload("{not json").error, "invalid")
+assert.equal(context.parseImportPayload(JSON.stringify({ hello: "world" })).error, "noValidStreams")
+assert.equal(context.parseImportPayload("x".repeat(context.MAX_STATE_BYTES + 10)).error, "tooLarge")
+
+const importPayload = JSON.stringify({
+  schemaVersion: 1,
+  type: "channeled-tv-export",
+  streams: [
+    {
+      name: "Skate TV",
+      maxVideos: 800,
+      channels: [
+        { name: "Thrasher", url: "https://www.youtube.com/@ThrasherMag/videos" },
+        { name: "Nine Club", url: "@TheNineClub" },
+        { name: "Bad", url: "https://evil.example/@bad" }
+      ]
+    },
+    {
+      name: "Coding Talks",
+      maxVideos: 250,
+      channels: [{ name: "Fireship", url: "@Fireship" }]
+    }
+  ]
+})
+const parsedImport = context.parseImportPayload(importPayload)
+assert.equal(parsedImport.ok, true)
+assert.equal(parsedImport.streams.length, 2)
+assert.equal(parsedImport.streams[0].channels.length, 2) // evil URL dropped
+assert.equal(parsedImport.streams[1].channels[0].url, "https://www.youtube.com/@Fireship/videos")
+
+// 12. Conflict detection & all 4 resolution strategies
+const conflictCheck = context.findImportConflicts([skateStream], parsedImport.streams)
+assert.equal(conflictCheck.conflicts.length, 1)
+assert.equal(conflictCheck.conflicts[0].imported.name, "Skate TV")
+assert.equal(conflictCheck.nonConflicting.length, 1)
+
+const resCopy = context.applyImport([skateStream], parsedImport.streams, "copy", "Copy")
+assert.equal(resCopy.streams.length, 3)
+assert.equal(resCopy.added, 2)
+assert.equal(resCopy.streams[1].name, "Skate TV (Copy)")
+assert.equal(resCopy.streams[2].name, "Coding Talks")
+
+const resMerge = context.applyImport([skateStream], parsedImport.streams, "merge", "Copy")
+assert.equal(resMerge.streams.length, 2)
+assert.equal(resMerge.updated, 1)
+assert.equal(resMerge.added, 1)
+assert.equal(resMerge.streams[0].id, "skate-tv")
+assert.equal(resMerge.streams[0].channels.length, skateStream.channels.length + 1) // Thrasher deduped, Nine Club added
+
+const resReplace = context.applyImport([skateStream], parsedImport.streams, "replace", "Copy")
+assert.equal(resReplace.streams.length, 2)
+assert.equal(resReplace.updated, 1)
+assert.equal(resReplace.streams[0].id, "skate-tv")
+assert.equal(resReplace.streams[0].maxVideos, 800)
+assert.equal(resReplace.streams[0].channels.length, 2)
+
+const resSkip = context.applyImport([skateStream], parsedImport.streams, "skip", "Copy")
+assert.equal(resSkip.streams.length, 2)
+assert.equal(resSkip.skipped, 1)
+assert.equal(resSkip.added, 1)
+assert.equal(resSkip.streams[0].channels.length, skateStream.channels.length)
+
 console.log("All Channeled TV model & safety tests passed.")

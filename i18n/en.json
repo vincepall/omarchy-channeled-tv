@@ -57,5 +57,49 @@
   "controls.pauseTooltip": "Pause playback",
   "playlist.title": "Playlist",
   "playlist.position": "Video %1 of %2",
-  "playlist.searchPlaceholder": "Filter videos or channels..."
+  "playlist.searchPlaceholder": "Filter videos or channels...",
+  "status.dismissTooltip": "Dismiss",
+  "export.buttonTooltip": "Export streams to a JSON file",
+  "export.title": "Export Streams",
+  "export.dialogTitle": "Export Channeled TV Streams",
+  "export.selectAll": "Select All",
+  "export.selectNone": "None",
+  "export.hint": "Choose streams to export, then pick where to save the JSON file.",
+  "export.action": {
+    "one": "Export %1 stream",
+    "other": "Export %1 streams"
+  },
+  "export.noneSelected": "Select at least one stream",
+  "export.success": {
+    "one": "Exported %1 stream to %2",
+    "other": "Exported %1 streams to %2"
+  },
+  "export.failed": "Could not save the export file.",
+  "export.pickerFailed": "Could not open the file chooser.",
+  "import.buttonTooltip": "Import streams from a JSON file",
+  "import.dialogTitle": "Import Channeled TV Streams",
+  "import.conflictTitle": "Stream Already Exists",
+  "import.pickerFailed": "Could not open the file chooser.",
+  "import.conflictMessage": {
+    "one": "\"%1\" already exists. How should it be imported?",
+    "other": "These streams already exist: %1. How should they be imported?"
+  },
+  "import.resolveCopy": "Keep Both (Add as Copy)",
+  "import.resolveMerge": "Merge Channels into Existing",
+  "import.resolveReplace": "Replace Existing Stream",
+  "import.resolveSkip": "Skip Existing",
+  "import.errorReadFile": "Could not read the selected file.",
+  "import.errorTooLarge": "That file is too large to import.",
+  "import.errorNoStreams": "No valid Channeled TV streams found in that file.",
+  "import.errorInvalid": "That file is not valid JSON.",
+  "import.nothingChanged": "No new streams were imported.",
+  "import.successAdded": {
+    "one": "Imported %1 stream",
+    "other": "Imported %1 streams"
+  },
+  "import.successUpdated": {
+    "one": "Updated %1 stream",
+    "other": "Updated %1 streams"
+  },
+  "import.successAddedAndUpdated": "Imported %1 new and updated %2 existing"
 }

@@ -14,7 +14,7 @@ BarWidget {
   implicitHeight: barRow.implicitHeight
 
   // Optional preview state for `omarchy agent look plugin --set previewMode=...`
-  // Values: "" (live), "open", "playing", "playlist", "editor"
+  // Values: "" (live), "open", "playing", "playlist", "editor", "export", "importConflict"
   property string previewMode: ""
 
   // KeyboardPanel / Bar.findPanelWidget contract
@@ -50,16 +50,30 @@ BarWidget {
   // Sub-view state inside the panel
   property bool editorOpen: previewMode === "editor"
   property bool playlistOpen: previewMode === "playlist"
+  property bool exportOpen: previewMode === "export"
+  property bool importOpen: previewMode === "importConflict"
   property bool editorIsNew: false
   property var editorDraft: previewMode === "editor" ? Model.cloneStream(Model.defaultSkateStream()) : null
   property string channelInputError: ""
+  property var exportSelectedIds: previewMode === "export" ? ["skate-tv"] : []
+  property int pendingExportCount: 0
+  property string pendingExportJson: ""
+  property string lastExportPath: ""
+  property var pendingImportStreams: previewMode === "importConflict" ? [Model.defaultSkateStream()] : []
+  property var pendingImportConflicts: previewMode === "importConflict" ? [
+    { imported: Model.defaultSkateStream(), existing: Model.defaultSkateStream() }
+  ] : []
+  property string transferStatusMessage: ""
 
-  readonly property string statePath: Quickshell.env("HOME") + "/.local/state/omarchy/channeled-tv.json"
+  readonly property string homeDir: Quickshell.env("HOME") || ""
+  readonly property string statePath: homeDir + "/.local/state/omarchy/channeled-tv.json"
+  readonly property string downloadsDir: homeDir + "/Downloads"
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
   readonly property string tmpDir: Quickshell.env("TMPDIR") || "/tmp"
   readonly property string launcherScript: Qt.resolvedUrl("scripts/launch-stream.sh").toString().replace(/^file:\/\//, "")
   readonly property string mpvCtlScript: Qt.resolvedUrl("scripts/mpv-ctl.py").toString().replace(/^file:\/\//, "")
   readonly property string stateIoScript: Qt.resolvedUrl("scripts/state-io.py").toString().replace(/^file:\/\//, "")
+  readonly property string filePickerScript: Qt.resolvedUrl("scripts/file-picker.py").toString().replace(/^file:\/\//, "")
   readonly property var streams: Model.toList(pluginConfig && pluginConfig.streams)
   readonly property var filteredPlaylist: Model.filterPlaylist(playlistItems, playlistQuery)
   readonly property bool streamBusy: fetchingPlaylist || playingStream
@@ -92,6 +106,10 @@ BarWidget {
     opened = false
     editorOpen = false
     playlistOpen = false
+    exportOpen = false
+    importOpen = false
+    pendingImportStreams = []
+    pendingImportConflicts = []
     channelInputError = ""
   }
 
@@ -100,6 +118,10 @@ BarWidget {
     opened = false
     editorOpen = false
     playlistOpen = false
+    exportOpen = false
+    importOpen = false
+    pendingImportStreams = []
+    pendingImportConflicts = []
     channelInputError = ""
   }
 
@@ -109,6 +131,10 @@ BarWidget {
     } else {
       playlistOpen = false
       editorOpen = false
+      exportOpen = false
+      importOpen = false
+      pendingImportStreams = []
+      pendingImportConflicts = []
       channelInputError = ""
       open()
     }
@@ -119,6 +145,8 @@ BarWidget {
       close()
     } else {
       editorOpen = false
+      exportOpen = false
+      importOpen = false
       playlistOpen = true
       playlistQuery = ""
       playlistSearchField.text = ""
@@ -435,6 +463,168 @@ BarWidget {
     root.channelInputError = ""
   }
 
+  function openExportView() {
+    var allIds = []
+    for (var i = 0; i < root.streams.length; i++) {
+      allIds.push(root.streams[i].id)
+    }
+    root.exportSelectedIds = allIds
+    root.errorMessage = ""
+    root.transferStatusMessage = ""
+    root.editorOpen = false
+    root.playlistOpen = false
+    root.importOpen = false
+    root.exportOpen = true
+  }
+
+  function isStreamSelectedForExport(streamId) {
+    return root.exportSelectedIds.indexOf(streamId) !== -1
+  }
+
+  function toggleExportStream(streamId) {
+    var next = root.exportSelectedIds.slice()
+    var idx = next.indexOf(streamId)
+    if (idx === -1) next.push(streamId)
+    else next.splice(idx, 1)
+    root.exportSelectedIds = next
+  }
+
+  function toggleSelectAllExport() {
+    if (root.exportSelectedIds.length >= root.streams.length) {
+      root.exportSelectedIds = []
+    } else {
+      var allIds = []
+      for (var i = 0; i < root.streams.length; i++) {
+        allIds.push(root.streams[i].id)
+      }
+      root.exportSelectedIds = allIds
+    }
+  }
+
+  function formatDisplayPath(fullPath) {
+    var clean = Model.sanitizeText(fullPath, 200)
+    if (root.homeDir && clean.indexOf(root.homeDir + "/") === 0) {
+      return "~/" + clean.slice(root.homeDir.length + 1)
+    }
+    return clean
+  }
+
+  function runExport() {
+    if (root.exportSelectedIds.length === 0 || exportPickProc.running || exportWriteProc.running) return
+    var selected = []
+    for (var i = 0; i < root.streams.length; i++) {
+      if (root.exportSelectedIds.indexOf(root.streams[i].id) !== -1) {
+        selected.push(root.streams[i])
+      }
+    }
+    if (selected.length === 0) return
+
+    var payload = Model.buildExportPayload(root.streams, root.exportSelectedIds)
+    var filename = Model.buildExportFilename(selected)
+    var jsonText = JSON.stringify(payload, null, 2) + "\n"
+
+    root.pendingExportCount = selected.length
+    root.pendingExportJson = jsonText
+    root.errorMessage = ""
+    exportPickProc.chosenPath = ""
+    exportPickProc.command = [
+      "python3", root.filePickerScript, "save",
+      strings.t("export.dialogTitle"), root.downloadsDir, filename
+    ]
+    exportPickProc.running = true
+  }
+
+  function startImportPicker() {
+    if (importPickProc.running || importReadProc.running) return
+    root.errorMessage = ""
+    root.transferStatusMessage = ""
+    root.pendingImportStreams = []
+    root.pendingImportConflicts = []
+    importPickProc.chosenPath = ""
+    importPickProc.command = [
+      "python3", root.filePickerScript, "open",
+      strings.t("import.dialogTitle"), root.downloadsDir
+    ]
+    importPickProc.running = true
+  }
+
+  function handleImportPayloadText(rawText) {
+    var parsed = Model.parseImportPayload(rawText)
+    if (!parsed.ok) {
+      if (parsed.error === "tooLarge") {
+        root.errorMessage = strings.t("import.errorTooLarge")
+      } else if (parsed.error === "noValidStreams") {
+        root.errorMessage = strings.t("import.errorNoStreams")
+      } else {
+        root.errorMessage = strings.t("import.errorInvalid")
+      }
+      root.sendNotification(strings.t("app.title"), root.errorMessage)
+      root.open()
+      return
+    }
+
+    var check = Model.findImportConflicts(root.streams, parsed.streams)
+    if (check.conflicts.length > 0) {
+      root.pendingImportStreams = parsed.streams
+      root.pendingImportConflicts = check.conflicts
+      root.errorMessage = ""
+      root.editorOpen = false
+      root.playlistOpen = false
+      root.exportOpen = false
+      root.importOpen = true
+      root.open()
+    } else {
+      root.finalizeImport(parsed.streams, "copy")
+    }
+  }
+
+  function finalizeImport(importedStreams, resolution) {
+    var result = Model.applyImport(
+      root.streams,
+      importedStreams,
+      resolution,
+      strings.t("stream.copySuffix")
+    )
+    root.saveStreams(result.streams)
+    root.pendingImportStreams = []
+    root.pendingImportConflicts = []
+    root.importOpen = false
+
+    var totalChanged = result.added + result.updated
+    if (totalChanged === 0) {
+      root.transferStatusMessage = strings.t("import.nothingChanged")
+    } else if (result.updated > 0 && result.added > 0) {
+      root.transferStatusMessage = strings.t("import.successAddedAndUpdated")
+        .arg(Commons.I18n.formatNumber(result.added))
+        .arg(Commons.I18n.formatNumber(result.updated))
+    } else if (result.updated > 0) {
+      root.transferStatusMessage = strings.tn("import.successUpdated", result.updated)
+        .arg(Commons.I18n.formatNumber(result.updated))
+    } else {
+      root.transferStatusMessage = strings.tn("import.successAdded", result.added)
+        .arg(Commons.I18n.formatNumber(result.added))
+    }
+
+    if (result.capped) {
+      root.errorMessage = strings.t("editor.maxStreams").arg(Commons.I18n.formatNumber(Model.MAX_STREAMS))
+    }
+
+    root.sendNotification(strings.t("app.title"), root.transferStatusMessage)
+  }
+
+  function conflictNamesSummary() {
+    var list = Model.toList(root.pendingImportConflicts)
+    var names = []
+    for (var i = 0; i < list.length && i < 3; i++) {
+      if (list[i] && list[i].imported) names.push(list[i].imported.name)
+    }
+    var joined = names.join(", ")
+    if (list.length > 3) {
+      joined += " (+" + Commons.I18n.formatNumber(list.length - 3) + ")"
+    }
+    return joined
+  }
+
   Commons.Translations {
     id: strings
     directory: Qt.resolvedUrl("i18n")
@@ -502,6 +692,125 @@ BarWidget {
     interval: 5000
     running: saveProc.running
     onTriggered: saveProc.running = false
+  }
+
+  Process {
+    id: exportPickProc
+    property string chosenPath: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        exportPickProc.chosenPath = text.replace(/[\r\n]+$/, "")
+      }
+    }
+    onExited: function(exitCode) {
+      var target = exportPickProc.chosenPath
+      exportPickProc.chosenPath = ""
+      if (exitCode === 0 && target !== "" && root.pendingExportJson !== "") {
+        root.lastExportPath = target
+        exportWriteProc.running = false
+        exportWriteProc.command = [
+          "python3", root.stateIoScript, "write",
+          target, String(Model.MAX_STATE_BYTES), root.pendingExportJson
+        ]
+        exportWriteProc.running = true
+      } else if (exitCode !== 1) {
+        root.pendingExportJson = ""
+        root.errorMessage = strings.t("export.pickerFailed")
+        root.sendNotification(strings.t("app.title"), root.errorMessage)
+      } else {
+        root.pendingExportJson = ""
+      }
+    }
+  }
+
+  Process {
+    id: exportWriteProc
+    onExited: function(exitCode) {
+      root.pendingExportJson = ""
+      if (exitCode === 0) {
+        root.exportOpen = false
+        root.transferStatusMessage = strings.tn("export.success", root.pendingExportCount)
+          .arg(Commons.I18n.formatNumber(root.pendingExportCount))
+          .arg(root.formatDisplayPath(root.lastExportPath))
+        root.sendNotification(strings.t("app.title"), root.transferStatusMessage)
+      } else {
+        root.errorMessage = strings.t("export.failed")
+        root.sendNotification(strings.t("app.title"), root.errorMessage)
+      }
+    }
+  }
+
+  Timer {
+    id: exportWriteDeadline
+    interval: 5000
+    running: exportWriteProc.running
+    onTriggered: {
+      exportWriteProc.running = false
+      root.pendingExportJson = ""
+      root.errorMessage = strings.t("export.failed")
+    }
+  }
+
+  Process {
+    id: importPickProc
+    property string chosenPath: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        importPickProc.chosenPath = text.replace(/[\r\n]+$/, "")
+      }
+    }
+    onExited: function(exitCode) {
+      var target = importPickProc.chosenPath
+      importPickProc.chosenPath = ""
+      if (exitCode === 0 && target !== "") {
+        importReadProc.running = false
+        importReadProc.command = [
+          "python3", root.stateIoScript, "read",
+          target, String(Model.MAX_STATE_BYTES)
+        ]
+        importReadProc.running = true
+      } else if (exitCode !== 1) {
+        root.errorMessage = strings.t("import.pickerFailed")
+        root.sendNotification(strings.t("app.title"), root.errorMessage)
+        root.open()
+      }
+    }
+  }
+
+  Process {
+    id: importReadProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (text.length > 0) {
+          root.handleImportPayloadText(text)
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode === 4) {
+        root.errorMessage = strings.t("import.errorTooLarge")
+        root.sendNotification(strings.t("app.title"), root.errorMessage)
+        root.open()
+      } else if (exitCode !== 0) {
+        root.errorMessage = strings.t("import.errorReadFile")
+        root.sendNotification(strings.t("app.title"), root.errorMessage)
+        root.open()
+      }
+    }
+  }
+
+  Timer {
+    id: importReadDeadline
+    interval: 3000
+    running: importReadProc.running
+    onTriggered: {
+      importReadProc.running = false
+      root.errorMessage = strings.t("import.errorReadFile")
+      root.open()
+    }
   }
 
   Process { id: notifyProc }
@@ -663,7 +972,11 @@ BarWidget {
     contentHeight: panel.fittedContentHeight(
       root.editorOpen
         ? editorColumn.implicitHeight
-        : (root.playlistOpen ? playlistColumn.implicitHeight : mainColumn.implicitHeight),
+        : (root.exportOpen
+          ? exportColumn.implicitHeight
+          : (root.importOpen
+            ? importColumn.implicitHeight
+            : (root.playlistOpen ? playlistColumn.implicitHeight : mainColumn.implicitHeight))),
       Style.space(560)
     )
 
@@ -677,6 +990,12 @@ BarWidget {
           if (root.editorOpen) {
             root.editorOpen = false
             root.channelInputError = ""
+          } else if (root.importOpen) {
+            root.pendingImportStreams = []
+            root.pendingImportConflicts = []
+            root.importOpen = false
+          } else if (root.exportOpen) {
+            root.exportOpen = false
           } else if (root.playlistOpen) {
             root.playlistOpen = false
           } else {
@@ -700,7 +1019,7 @@ BarWidget {
       Column {
         id: mainColumn
         width: parent.width
-        visible: !root.editorOpen && !root.playlistOpen
+        visible: !root.editorOpen && !root.playlistOpen && !root.exportOpen && !root.importOpen
         spacing: Style.space(8)
 
         // Header
@@ -789,6 +1108,44 @@ BarWidget {
           }
         }
 
+        // Export / import confirmation banner
+        Rectangle {
+          visible: root.transferStatusMessage !== ""
+          width: parent.width
+          implicitHeight: transferBannerRow.implicitHeight + Style.space(12)
+          radius: Style.cornerRadius
+          color: Style.selectionFillFor(Commons.Color.foreground, Commons.Color.accent)
+
+          RowLayout {
+            id: transferBannerRow
+            anchors.fill: parent
+            anchors.margins: Style.space(6)
+            spacing: Style.space(8)
+
+            PlainText {
+              text: "󰄬"
+              color: Commons.Color.accent
+              font.pixelSize: Style.font.icon
+              Layout.alignment: Qt.AlignTop
+            }
+
+            PlainText {
+              text: root.transferStatusMessage
+              color: Commons.Color.popups.text
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+              elide: Text.ElideNone
+              Layout.fillWidth: true
+            }
+
+            Button {
+              iconText: "󰅖"
+              tooltipText: Model.neutralizeMarkup(strings.t("status.dismissTooltip"), 64)
+              onClicked: root.transferStatusMessage = ""
+            }
+          }
+        }
+
         PanelSeparator { width: parent.width }
 
         // Streams list
@@ -804,6 +1161,8 @@ BarWidget {
           Column {
             id: streamListCol
             width: parent.width
+            topPadding: 2
+            bottomPadding: 2
             spacing: Style.space(6)
 
             Repeater {
@@ -894,13 +1253,32 @@ BarWidget {
 
         PanelSeparator { width: parent.width }
 
-        // Footer: + New Stream
-        Button {
+        // Footer: + New Stream, Export, Import
+        RowLayout {
           width: parent.width
-          iconText: "󰐕"
-          text: strings.t("stream.newButton")
-          bordered: true
-          onClicked: root.openNewStreamEditor()
+          spacing: Style.space(6)
+
+          Button {
+            Layout.fillWidth: true
+            iconText: "󰐕"
+            text: strings.t("stream.newButton")
+            bordered: true
+            onClicked: root.openNewStreamEditor()
+          }
+
+          Button {
+            iconText: "󰈇"
+            bordered: true
+            tooltipText: Model.neutralizeMarkup(strings.t("export.buttonTooltip"), 96)
+            onClicked: root.openExportView()
+          }
+
+          Button {
+            iconText: "󰋺"
+            bordered: true
+            tooltipText: Model.neutralizeMarkup(strings.t("import.buttonTooltip"), 96)
+            onClicked: root.startImportPicker()
+          }
         }
       }
 
@@ -908,7 +1286,7 @@ BarWidget {
       Column {
         id: playlistColumn
         width: parent.width
-        visible: root.playlistOpen && !root.editorOpen
+        visible: root.playlistOpen && !root.editorOpen && !root.exportOpen && !root.importOpen
         spacing: Style.space(8)
 
         // Playlist header
@@ -1170,6 +1548,8 @@ BarWidget {
           Column {
             id: channelListCol
             width: parent.width
+            topPadding: 2
+            bottomPadding: 2
             spacing: Style.space(4)
 
             PlainText {
@@ -1254,6 +1634,233 @@ BarWidget {
             Layout.fillWidth: true
             onClicked: root.commitEditor(true)
           }
+        }
+      }
+
+      // --- VIEW 4: EXPORT STREAMS ---
+      Column {
+        id: exportColumn
+        width: parent.width
+        visible: root.exportOpen && !root.editorOpen
+        spacing: Style.space(8)
+
+        // Export header
+        RowLayout {
+          width: parent.width
+          spacing: Style.space(6)
+
+          Button {
+            iconText: Commons.I18n.rightToLeft ? "󰁔" : "󰁍"
+            bordered: true
+            tooltipText: Model.neutralizeMarkup(strings.t("editor.backTooltip"), 64)
+            onClicked: root.exportOpen = false
+          }
+
+          PlainText {
+            text: strings.t("export.title")
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+            Layout.fillWidth: true
+          }
+
+          Button {
+            text: root.exportSelectedIds.length >= root.streams.length
+              ? strings.t("export.selectNone")
+              : strings.t("export.selectAll")
+            bordered: true
+            onClicked: root.toggleSelectAllExport()
+          }
+        }
+
+        PlainText {
+          width: parent.width
+          text: strings.t("export.hint")
+          font.pixelSize: Style.font.bodySmall
+          color: Qt.darker(Commons.Color.popups.text, 1.35)
+          wrapMode: Text.WordWrap
+          elide: Text.ElideNone
+        }
+
+        PanelSeparator { width: parent.width }
+
+        // Checkable streams list
+        Flickable {
+          id: exportListFlick
+          width: parent.width
+          height: Math.min(exportListCol.implicitHeight, Style.space(300))
+          contentWidth: width
+          contentHeight: exportListCol.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+
+          Column {
+            id: exportListCol
+            width: parent.width
+            topPadding: 2
+            bottomPadding: 2
+            spacing: Style.space(6)
+
+            Repeater {
+              model: root.streams
+
+              delegate: BorderSurface {
+                id: expTile
+                width: exportListCol.width
+                implicitHeight: expRow.implicitHeight + Style.space(10)
+                radius: Style.cornerRadius
+
+                readonly property bool checked: root.exportSelectedIds.indexOf(modelData.id) !== -1
+
+                borderSpec: Border.controlSpec(
+                  expMouse.pressed ? "focus"
+                    : (expMouse.containsMouse ? "hover-cursor"
+                      : (expTile.checked ? "selected" : "normal")),
+                  Commons.Color.foreground,
+                  Commons.Color.accent
+                )
+                color: expTile.checked
+                  ? Style.selectionFillFor(Commons.Color.foreground, Commons.Color.accent)
+                  : (expMouse.containsMouse
+                    ? Style.hoverFillFor(Commons.Color.foreground, Commons.Color.accent)
+                    : "transparent")
+
+                RowLayout {
+                  id: expRow
+                  anchors.fill: parent
+                  anchors.leftMargin: Style.space(10)
+                  anchors.rightMargin: Style.space(10)
+                  anchors.topMargin: Style.space(5)
+                  anchors.bottomMargin: Style.space(5)
+                  spacing: Style.space(10)
+
+                  PlainText {
+                    text: expTile.checked ? "󰄲" : "󰄱"
+                    color: expTile.checked ? Commons.Color.accent : Qt.darker(Commons.Color.popups.text, 1.35)
+                    font.pixelSize: Style.font.icon
+                  }
+
+                  Column {
+                    Layout.fillWidth: true
+                    spacing: Style.space(2)
+
+                    PlainText {
+                      width: parent.width
+                      text: modelData.name
+                      font.bold: true
+                      color: expTile.checked ? Commons.Color.accent : Commons.Color.popups.text
+                    }
+
+                    PlainText {
+                      width: parent.width
+                      text: root.streamMetaText(modelData)
+                      font.pixelSize: Style.font.bodySmall
+                      color: Qt.darker(Commons.Color.popups.text, 1.35)
+                    }
+                  }
+                }
+
+                MouseArea {
+                  id: expMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.toggleExportStream(modelData.id)
+                }
+              }
+            }
+          }
+        }
+
+        PanelSeparator { width: parent.width }
+
+        // Export action footer
+        Button {
+          width: parent.width
+          iconText: "󰈇"
+          text: root.exportSelectedIds.length > 0
+            ? strings.tn("export.action", root.exportSelectedIds.length)
+                .arg(Commons.I18n.formatNumber(root.exportSelectedIds.length))
+            : strings.t("export.noneSelected")
+          bordered: true
+          active: root.exportSelectedIds.length > 0
+          enabled: root.exportSelectedIds.length > 0 && !exportPickProc.running && !exportWriteProc.running
+          onClicked: root.runExport()
+        }
+      }
+
+      // --- VIEW 5: IMPORT CONFLICT RESOLUTION ---
+      Column {
+        id: importColumn
+        width: parent.width
+        visible: root.importOpen && !root.editorOpen && !root.exportOpen
+        spacing: Style.space(8)
+
+        // Conflict header
+        RowLayout {
+          width: parent.width
+          spacing: Style.space(6)
+
+          Button {
+            iconText: Commons.I18n.rightToLeft ? "󰁔" : "󰁍"
+            bordered: true
+            tooltipText: Model.neutralizeMarkup(strings.t("editor.backTooltip"), 64)
+            onClicked: {
+              root.pendingImportStreams = []
+              root.pendingImportConflicts = []
+              root.importOpen = false
+            }
+          }
+
+          PlainText {
+            text: strings.t("import.conflictTitle")
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+            Layout.fillWidth: true
+          }
+        }
+
+        PanelSeparator { width: parent.width }
+
+        PlainText {
+          width: parent.width
+          text: strings.tn("import.conflictMessage", root.pendingImportConflicts.length)
+            .arg(root.conflictNamesSummary())
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
+          elide: Text.ElideNone
+        }
+
+        Button {
+          width: parent.width
+          iconText: "󰆏"
+          text: strings.t("import.resolveCopy")
+          bordered: true
+          active: true
+          onClicked: root.finalizeImport(root.pendingImportStreams, "copy")
+        }
+
+        Button {
+          width: parent.width
+          iconText: "󰐕"
+          text: strings.t("import.resolveMerge")
+          bordered: true
+          onClicked: root.finalizeImport(root.pendingImportStreams, "merge")
+        }
+
+        Button {
+          width: parent.width
+          iconText: "󰑐"
+          text: strings.t("import.resolveReplace")
+          bordered: true
+          onClicked: root.finalizeImport(root.pendingImportStreams, "replace")
+        }
+
+        Button {
+          width: parent.width
+          iconText: "󰅖"
+          text: strings.t("import.resolveSkip")
+          bordered: true
+          onClicked: root.finalizeImport(root.pendingImportStreams, "skip")
         }
       }
     }

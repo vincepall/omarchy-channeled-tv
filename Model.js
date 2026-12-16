@@ -388,3 +388,251 @@ function filterPlaylist(items, query) {
   }
   return out
 }
+
+var EXPORT_TYPE = "channeled-tv-export"
+
+function normalizeStreamNameKey(name) {
+  return sanitizeText(name, MAX_NAME_LEN).toLowerCase()
+}
+
+function buildExportPayload(streams, selectedIds, nowIso) {
+  var list = toList(streams)
+  var filterMap = null
+  if (selectedIds !== null && selectedIds !== undefined) {
+    var ids = toList(selectedIds)
+    filterMap = {}
+    for (var i = 0; i < ids.length; i++) {
+      filterMap[String(ids[i])] = true
+    }
+  }
+
+  var exported = []
+  for (var j = 0; j < list.length && exported.length < MAX_STREAMS; j++) {
+    var st = list[j]
+    if (!st || typeof st !== "object") continue
+    if (filterMap && !filterMap[String(st.id)]) continue
+    var clean = sanitizeStream(st, j)
+    if (!clean) continue
+    exported.push({
+      name: clean.name,
+      maxVideos: clean.maxVideos,
+      channels: clean.channels
+    })
+  }
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    type: EXPORT_TYPE,
+    exportedAt: (typeof nowIso === "string" && nowIso.length > 0) ? nowIso : new Date().toISOString(),
+    streams: exported
+  }
+}
+
+function buildExportFilename(selectedStreams, nowDate) {
+  var list = toList(selectedStreams)
+  if (list.length === 1 && list[0] && typeof list[0].name === "string") {
+    var slug = list[0].name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32)
+    return "channeled-tv-" + (slug || "stream") + ".json"
+  }
+  var d = (nowDate && typeof nowDate.getFullYear === "function") ? nowDate : new Date()
+  var yyyy = String(d.getFullYear())
+  var mm = ("0" + (d.getMonth() + 1)).slice(-2)
+  var dd = ("0" + d.getDate()).slice(-2)
+  return "channeled-tv-streams-" + yyyy + "-" + mm + "-" + dd + ".json"
+}
+
+function isStreamLike(raw) {
+  if (!raw || typeof raw !== "object") return false
+  if (Array.isArray(raw.channels)) return true
+  if (raw.channels && typeof raw.channels === "object" && typeof raw.channels.length === "number") return true
+  return false
+}
+
+function parseImportPayload(rawText) {
+  if (typeof rawText !== "string" || rawText.length === 0) {
+    return { ok: false, error: "empty", streams: [] }
+  }
+  if (rawText.length > MAX_STATE_BYTES) {
+    return { ok: false, error: "tooLarge", streams: [] }
+  }
+  var data
+  try {
+    data = JSON.parse(rawText)
+  } catch (e) {
+    return { ok: false, error: "invalid", streams: [] }
+  }
+  if (!data || typeof data !== "object") {
+    return { ok: false, error: "invalid", streams: [] }
+  }
+
+  var rawStreams = []
+  if (Array.isArray(data)) {
+    rawStreams = data
+  } else if (data.streams !== undefined) {
+    rawStreams = toList(data.streams)
+  } else if (isStreamLike(data)) {
+    rawStreams = [data]
+  } else {
+    return { ok: false, error: "noValidStreams", streams: [] }
+  }
+
+  var streams = []
+  var seenNames = {}
+  for (var i = 0; i < rawStreams.length && streams.length < MAX_STREAMS; i++) {
+    var candidate = rawStreams[i]
+    if (!isStreamLike(candidate)) continue
+    var st = sanitizeStream(candidate, i)
+    if (!st) continue
+    st.id = slugId("stream")
+    var key = normalizeStreamNameKey(st.name)
+    if (seenNames[key]) continue
+    seenNames[key] = true
+    streams.push(st)
+  }
+
+  if (streams.length === 0) {
+    return { ok: false, error: "noValidStreams", streams: [] }
+  }
+
+  return { ok: true, error: "", streams: streams }
+}
+
+function findImportConflicts(existingStreams, importedStreams) {
+  var existing = toList(existingStreams)
+  var imported = toList(importedStreams)
+  var existingByKey = {}
+  for (var i = 0; i < existing.length; i++) {
+    var ex = existing[i]
+    if (!ex) continue
+    var key = normalizeStreamNameKey(ex.name)
+    if (key && !existingByKey[key]) existingByKey[key] = ex
+  }
+
+  var nonConflicting = []
+  var conflicts = []
+  for (var j = 0; j < imported.length; j++) {
+    var imp = imported[j]
+    if (!imp) continue
+    var impKey = normalizeStreamNameKey(imp.name)
+    if (impKey && existingByKey[impKey]) {
+      conflicts.push({ imported: imp, existing: existingByKey[impKey] })
+    } else {
+      nonConflicting.push(imp)
+    }
+  }
+
+  return { nonConflicting: nonConflicting, conflicts: conflicts }
+}
+
+function uniqueCopyName(baseName, usedKeys, copySuffix) {
+  var suffix = sanitizeText(copySuffix || "Copy", 16) || "Copy"
+  var base = sanitizeText(baseName || "Stream", MAX_NAME_LEN) || "Stream"
+  var tag = " (" + suffix + ")"
+  var maxBase = Math.max(1, MAX_NAME_LEN - tag.length)
+  var candidate = base.slice(0, maxBase).trim() + tag
+  if (!usedKeys[normalizeStreamNameKey(candidate)]) return candidate
+
+  for (var n = 2; n <= 99; n++) {
+    var numTag = " (" + suffix + " " + n + ")"
+    var maxNumBase = Math.max(1, MAX_NAME_LEN - numTag.length)
+    candidate = base.slice(0, maxNumBase).trim() + numTag
+    if (!usedKeys[normalizeStreamNameKey(candidate)]) return candidate
+  }
+  return candidate
+}
+
+function mergeStreamChannels(existingStream, importedStream) {
+  var merged = cloneStream(existingStream)
+  var seen = {}
+  for (var i = 0; i < merged.channels.length; i++) {
+    seen[merged.channels[i].url.toLowerCase()] = true
+  }
+  var incoming = importedStream ? toList(importedStream.channels) : []
+  for (var j = 0; j < incoming.length && merged.channels.length < MAX_CHANNELS; j++) {
+    var ch = sanitizeChannel(incoming[j])
+    if (!ch) continue
+    var key = ch.url.toLowerCase()
+    if (seen[key]) continue
+    seen[key] = true
+    merged.channels.push(ch)
+  }
+  return merged
+}
+
+function applyImport(existingStreams, importedStreams, resolution, copySuffix) {
+  var existing = toList(existingStreams)
+  var imported = toList(importedStreams)
+  var next = []
+  var usedKeys = {}
+
+  for (var i = 0; i < existing.length; i++) {
+    var c = cloneStream(existing[i])
+    next.push(c)
+    usedKeys[normalizeStreamNameKey(c.name)] = true
+  }
+
+  var added = 0
+  var updated = 0
+  var skipped = 0
+  var capped = false
+
+  for (var j = 0; j < imported.length; j++) {
+    var imp = imported[j]
+    if (!imp) continue
+    var key = normalizeStreamNameKey(imp.name)
+    var matchIdx = -1
+    for (var k = 0; k < next.length; k++) {
+      if (normalizeStreamNameKey(next[k].name) === key) {
+        matchIdx = k
+        break
+      }
+    }
+
+    if (matchIdx === -1) {
+      if (next.length >= MAX_STREAMS) {
+        capped = true
+        skipped++
+        continue
+      }
+      var fresh = cloneStream(imp)
+      fresh.id = slugId("stream")
+      next.push(fresh)
+      usedKeys[normalizeStreamNameKey(fresh.name)] = true
+      added++
+    } else if (resolution === "replace") {
+      var replacement = cloneStream(imp)
+      replacement.id = next[matchIdx].id
+      next[matchIdx] = replacement
+      updated++
+    } else if (resolution === "merge") {
+      next[matchIdx] = mergeStreamChannels(next[matchIdx], imp)
+      updated++
+    } else if (resolution === "copy") {
+      if (next.length >= MAX_STREAMS) {
+        capped = true
+        skipped++
+        continue
+      }
+      var copied = cloneStream(imp)
+      copied.id = slugId("stream")
+      copied.name = uniqueCopyName(imp.name, usedKeys, copySuffix)
+      next.push(copied)
+      usedKeys[normalizeStreamNameKey(copied.name)] = true
+      added++
+    } else {
+      skipped++
+    }
+  }
+
+  return {
+    streams: next,
+    added: added,
+    updated: updated,
+    skipped: skipped,
+    capped: capped
+  }
+}
