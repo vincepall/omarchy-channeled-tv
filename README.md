@@ -28,12 +28,28 @@ Once a stream starts playing in `mpv`, compact playback controls appear right ne
 
 ## Installation
 
-> **Separate Setup Required:** `mpv` and `yt-dlp` are not included in Omarchy's default package list and must be installed separately from the Arch repositories before streams can play (for example via `omarchy-pkg-add mpv yt-dlp`).
+> **Manual Setup Required:** Channeled TV uses `mpv` and `yt-dlp` to fetch and play YouTube streams. Neither package is included in Omarchy's default package list, so install them first in Step 1 below.
+
+### 1. Install `mpv` and `yt-dlp`
+```bash
+omarchy pkg add mpv yt-dlp
+```
+
+### 2. Install and enable the plugin
+```bash
+omarchy plugin add https://github.com/vincepall/omarchy-channeled-tv --enable
+```
+
+### 3. Add it to your bar
+```bash
+omarchy bar put vince.channeled-tv --section right
+```
+
+## Updating
 
 ```bash
-omarchy-pkg-add mpv yt-dlp
-omarchy plugin add https://github.com/vincepall/omarchy-channeled-tv --enable
-omarchy bar put vince.channeled-tv --section right
+omarchy plugin update vince.channeled-tv
+omarchy-restart-shell
 ```
 
 ## Removal
