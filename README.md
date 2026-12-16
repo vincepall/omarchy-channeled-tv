@@ -28,7 +28,10 @@ Once a stream starts playing in `mpv`, compact playback controls appear right ne
 
 ## Installation
 
+> **Separate Setup Required:** `mpv` and `yt-dlp` are not included in Omarchy's default package list and must be installed separately from the Arch repositories before streams can play (for example via `omarchy-pkg-add mpv yt-dlp`).
+
 ```bash
+omarchy-pkg-add mpv yt-dlp
 omarchy plugin add https://github.com/vincepall/omarchy-channeled-tv --enable
 omarchy bar put vince.channeled-tv --section right
 ```
@@ -42,8 +45,8 @@ rm -f ~/.local/state/omarchy/channeled-tv.json
 
 ## External Dependencies
 
-- `mpv` — plays the shuffled video stream in a dedicated window (available in the Arch repositories)
-- `yt-dlp` — fetches public video links from your configured YouTube channels (available in the Arch repositories)
+- `mpv` (**separate install required**, not included in Omarchy's default package list) — plays the shuffled video stream in a dedicated window (Arch repositories)
+- `yt-dlp` (**separate install required**, not included in Omarchy's default package list) — fetches public video links from your configured YouTube channels (Arch repositories)
 - `python3` (included with Omarchy) — communicates with `mpv`'s local UNIX IPC socket for bar playback controls, handles bounded state/export file I/O, and opens the native `xdg-desktop-portal` file chooser (with `zenity` fallback)
 - `omarchy-notification-send` (included with Omarchy) — notifies when a playlist is being built or streams are exported/imported
 

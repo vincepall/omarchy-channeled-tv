@@ -220,9 +220,11 @@ BarWidget {
     root.pluginConfig = payloadObj
     var jsonText = JSON.stringify(payloadObj, null, 2) + "\n"
     saveProc.running = false
+    saveProc.payload = jsonText
+    saveProc.stdinEnabled = true
     saveProc.command = [
       "python3", root.stateIoScript, "write", root.statePath,
-      String(Model.MAX_STATE_BYTES), jsonText
+      String(Model.MAX_STATE_BYTES)
     ]
     saveProc.running = true
   }
@@ -686,12 +688,26 @@ BarWidget {
     onTriggered: playlistReadProc.running = false
   }
 
-  Process { id: saveProc }
+  Process {
+    id: saveProc
+    property string payload: ""
+    onStarted: {
+      if (stdinEnabled) {
+        write(payload)
+        payload = ""
+        stdinEnabled = false
+      }
+    }
+  }
   Timer {
     id: saveDeadline
     interval: 5000
     running: saveProc.running
-    onTriggered: saveProc.running = false
+    onTriggered: {
+      saveProc.running = false
+      saveProc.payload = ""
+      saveProc.stdinEnabled = false
+    }
   }
 
   Process {
@@ -708,10 +724,14 @@ BarWidget {
       exportPickProc.chosenPath = ""
       if (exitCode === 0 && target !== "" && root.pendingExportJson !== "") {
         root.lastExportPath = target
+        var jsonToWrite = root.pendingExportJson
+        root.pendingExportJson = ""
         exportWriteProc.running = false
+        exportWriteProc.payload = jsonToWrite
+        exportWriteProc.stdinEnabled = true
         exportWriteProc.command = [
           "python3", root.stateIoScript, "write",
-          target, String(Model.MAX_STATE_BYTES), root.pendingExportJson
+          target, String(Model.MAX_STATE_BYTES)
         ]
         exportWriteProc.running = true
       } else if (exitCode !== 1) {
@@ -726,8 +746,17 @@ BarWidget {
 
   Process {
     id: exportWriteProc
+    property string payload: ""
+    onStarted: {
+      if (stdinEnabled) {
+        write(payload)
+        payload = ""
+        stdinEnabled = false
+      }
+    }
     onExited: function(exitCode) {
-      root.pendingExportJson = ""
+      payload = ""
+      stdinEnabled = false
       if (exitCode === 0) {
         root.exportOpen = false
         root.transferStatusMessage = strings.tn("export.success", root.pendingExportCount)
@@ -747,6 +776,8 @@ BarWidget {
     running: exportWriteProc.running
     onTriggered: {
       exportWriteProc.running = false
+      exportWriteProc.payload = ""
+      exportWriteProc.stdinEnabled = false
       root.pendingExportJson = ""
       root.errorMessage = strings.t("export.failed")
     }

@@ -81,7 +81,7 @@ def cmd_read(path: str, max_bytes: int, required_dir: str = "") -> int:
         os.close(fd)
 
 
-def cmd_write(target_path: str, max_bytes: int, payload_arg: str = None) -> int:
+def cmd_write(target_path: str, max_bytes: int) -> int:
     if max_bytes <= 0 or max_bytes > 2 * 1024 * 1024:
         return 2
 
@@ -104,10 +104,7 @@ def cmd_write(target_path: str, max_bytes: int, payload_arg: str = None) -> int:
     except OSError:
         return 1
 
-    if payload_arg is not None:
-        data = payload_arg.encode("utf-8")
-    else:
-        data = sys.stdin.buffer.read(max_bytes + 1)
+    data = sys.stdin.buffer.read(max_bytes + 1)
     if len(data) > max_bytes:
         return 4
 
@@ -152,8 +149,7 @@ def main() -> int:
         required_dir = sys.argv[4] if len(sys.argv) >= 5 else ""
         return cmd_read(path, max_bytes, required_dir)
     if action == "write":
-        payload_arg = sys.argv[4] if len(sys.argv) >= 5 else None
-        return cmd_write(path, max_bytes, payload_arg)
+        return cmd_write(path, max_bytes)
     return 2
 
 
